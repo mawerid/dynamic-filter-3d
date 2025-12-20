@@ -10,7 +10,6 @@ from dyn_filter3d.filter import DynamicFilter, FrameData
 from dyn_filter3d.metrics import (
     MapAccumulator,
     flicker_rate,
-    map_metrics_voxelized,
     nn_residual_stats,
 )
 from dyn_filter3d.structure.transform import Transform
@@ -264,6 +263,19 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--map-stride", type=int, default=10, help="Compute M2 every N frames."
     )
+    p.add_argument(
+        "--map-window-sec",
+        type=float,
+        default=10.0,
+        help="Sliding window length for M2 metrics.",
+    )
+    p.add_argument(
+        "--map-window-max-points",
+        type=int,
+        default=2_000_000,
+        help="Safety cap for points kept in M2 window.",
+    )
+
     return p.parse_args()
 
 
@@ -292,7 +304,10 @@ def main() -> None:
 
     frames_rows = []
     map_rows = []
-    map_acc = MapAccumulator()
+    map_acc = MapAccumulator(
+        window_sec=float(args.map_window_sec),
+        max_points=int(args.map_window_max_points),
+    )
 
     prev_world: np.ndarray | None = None
     prev_mask: np.ndarray | None = None
@@ -335,7 +350,7 @@ def main() -> None:
             )
             m1_after = nn_residual_stats(
                 src_xyz=world_raw[static_raw],
-                ref_xyz=prev_world[~prev_mask] if prev_mask is not None else prev_world,
+                ref_xyz=prev_world,
                 over_threshold=float(args.m1_over_thr),
                 max_dist=float(args.m1_max_dist),
             )
@@ -352,7 +367,7 @@ def main() -> None:
             )
 
         # --- accumulate static points for map metrics ---
-        map_acc.add(world_raw[static_raw])
+        map_acc.add(t_rel, world_raw[static_raw])
 
         if args.save_masks:
             np.save(masks_dir / f"{i:06d}.npy", dyn_raw)
@@ -388,9 +403,7 @@ def main() -> None:
 
         # M2 periodically
         if i % int(args.map_stride) == 0:
-            mm = map_metrics_voxelized(
-                map_acc.points(), voxel_size=float(args.map_voxel)
-            )
+            mm = map_acc.compute_metrics(voxel_size=float(args.map_voxel))
             map_rows.append(
                 {
                     "frame": i,

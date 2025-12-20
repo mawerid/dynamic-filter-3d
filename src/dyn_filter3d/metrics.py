@@ -1,3 +1,4 @@
+from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
@@ -192,21 +193,38 @@ def map_metrics_voxelized(points_xyz: np.ndarray, voxel_size: float) -> VoxelMap
 
 
 class MapAccumulator:
-    """Accumulate points into a map and periodically compute voxel metrics."""
+    """Accumulate recent points within a sliding time window."""
 
-    def __init__(self) -> None:
-        self._points: list[np.ndarray] = []
+    def __init__(self, window_sec: float, max_points: int = 2_000_000) -> None:
+        self._window_sec = float(window_sec)
+        self._max_points = int(max_points)
+        self._buf: deque[tuple[float, np.ndarray]] = deque()
+        self._n_points = 0
 
-    def add(self, xyz: np.ndarray) -> None:
+    def add(self, t_sec: float, xyz: np.ndarray) -> None:
         xyz = np.asarray(xyz, dtype=np.float64)
         if xyz.size == 0:
             return
-        self._points.append(xyz)
+        self._buf.append((float(t_sec), xyz))
+        self._n_points += int(xyz.shape[0])
+        self._prune(float(t_sec))
+
+    def _prune(self, t_now: float) -> None:
+        # Time-based prune
+        t_min = t_now - self._window_sec
+        while self._buf and self._buf[0][0] < t_min:
+            _, old = self._buf.popleft()
+            self._n_points -= int(old.shape[0])
+
+        # Hard cap by total points to avoid memory blow-ups
+        while self._buf and self._n_points > self._max_points:
+            _, old = self._buf.popleft()
+            self._n_points -= int(old.shape[0])
 
     def points(self) -> np.ndarray:
-        if not self._points:
+        if not self._buf:
             return np.zeros((0, 3), dtype=np.float64)
-        return np.vstack(self._points)
+        return np.vstack([x for _, x in self._buf])
 
     def compute_metrics(self, voxel_size: float) -> VoxelMapMetrics:
         return map_metrics_voxelized(self.points(), voxel_size=voxel_size)
