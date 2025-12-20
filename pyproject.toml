@@ -7,18 +7,25 @@ name = "dyn_filter3d"
 version = "0.1.0"
 description = "A package for 3D dynamic object removal."
 authors = [
-    { name = "Maxim Monastyrnyy", email = "monasmax02@gmail.com" },
+    { name = "Maxim Monastyrny", email = "monasmax02@gmail.com" },
 ]
 maintainers = [
-    { name = "Maxim Monastyrnyy", email = "monasmax02@gmail.com" },
+    { name = "Maxim Monastyrny", email = "monasmax02@gmail.com" },
 ]
-requires-python = ">=3.8"
-dependencies = ["scipy", "numpy"]
+requires-python = ">=3.10"
+dependencies = [
+    "scipy",
+    "numpy",
+    "rerun-sdk",
+    "scikit-learn",
+    "pandas",
+    "pypcd4",
+    "hdbscan"
+]
 readme = "README.md"
 
 [project.optional-dependencies]
 test = ["pytest"]
-ros = ["geometry_msgs"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
