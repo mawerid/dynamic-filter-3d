@@ -52,13 +52,13 @@ def main() -> None:
     parser.add_argument(
         "--height-min",
         type=float,
-        default=-0.50,
+        default=-0.70,
         help="Remove points with world_z < height_min.",
     )
     parser.add_argument(
         "--height-max",
         type=float,
-        default=5.00,
+        default=3.00,
         help="Remove points with world_z > height_max.",
     )
 
@@ -74,7 +74,7 @@ def main() -> None:
     parser.add_argument(
         "--tau-k",
         type=float,
-        default=0.01,
+        default=0.005,
         help="Residual threshold slope per meter of range.",
     )
     parser.add_argument(
@@ -176,7 +176,7 @@ def main() -> None:
         "--bbox-max-xy", type=float, default=1.20, help="Max bbox size in XY (m)."
     )
     parser.add_argument(
-        "--bbox-min-z", type=float, default=0.40, help="Min bbox height (m)."
+        "--bbox-min-z", type=float, default=0.70, help="Min bbox height (m)."
     )
     parser.add_argument(
         "--bbox-max-z", type=float, default=2.00, help="Max bbox height (m)."
@@ -194,7 +194,7 @@ def main() -> None:
     parser.add_argument(
         "--track-max-dist",
         type=float,
-        default=0.8,
+        default=0.5,
         help="Track association distance (m).",
     )
 
@@ -209,6 +209,9 @@ def main() -> None:
 
     root = Path(args.dataset_dir).expanduser().resolve()
     scan_paths, poses = load_dataset(root)
+
+    # only for tests
+    # scan_paths, poses = scan_paths[1200:], poses[1200:]
 
     init_rerun(app_id="dynamic_filter_dbscan_hdbscan", spawn=bool(args.spawn))
 

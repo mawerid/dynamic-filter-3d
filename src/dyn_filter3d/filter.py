@@ -164,7 +164,7 @@ class DynamicFilter:
                 dynamic_mask=dyn_raw,
                 point_cluster_labels=labels_raw,
                 voxels=np.zeros((0, 3), dtype=np.float64),
-                centroid_labels=np.zeros((0,), dtype=np.int32),
+                voxel_labels=np.zeros((0,), dtype=np.int32),
                 features=np.zeros(
                     (0, 3 + (1 if self._use_time else 0)), dtype=np.float64
                 ),
@@ -287,7 +287,7 @@ class DynamicFilter:
                 dynamic_mask=dyn_raw,
                 point_cluster_labels=labels_raw,
                 voxels=np.zeros((0, 3), dtype=np.float64),
-                centroid_labels=np.zeros((0,), dtype=np.int32),
+                voxel_labels=np.zeros((0,), dtype=np.int32),
                 features=np.zeros(
                     (0, 3 + (1 if self._use_time else 0)), dtype=np.float64
                 ),
@@ -296,17 +296,17 @@ class DynamicFilter:
         voxels = np.vstack(all_voxels)
         times = np.concatenate(all_times, axis=0)
         weights = np.concatenate(all_weights, axis=0)
-        centroid_frame_ids = np.concatenate(all_frame_ids, axis=0)
+        voxel_frame_ids = np.concatenate(all_frame_ids, axis=0)
 
         X = self._build_features(voxels, times)
-        labels_centroids = self._clusterer.fit_predict(X)
+        labels_voxels = self._clusterer.fit_predict(X)
 
         # Dynamic clusters by motion over time.
         dynamic_cluster_ids = self._classify_dynamic_clusters(
             voxels=voxels,
             times=times,
             weights=weights,
-            labels=labels_centroids,
+            labels=labels_voxels,
         )
 
         # Optional tracking confirmation on current-frame cluster voxels.
@@ -315,14 +315,14 @@ class DynamicFilter:
                 frame_idx=frame.frame_idx,
                 ts_sec=frame.ts_sec,
                 voxels=voxels,
-                centroid_labels=labels_centroids,
-                centroid_frame_ids=centroid_frame_ids,
+                voxel_labels=labels_voxels,
+                voxel_frame_ids=voxel_frame_ids,
                 dynamic_cluster_ids=dynamic_cluster_ids,
             )
 
         # Map voxel labels back to current height-filtered points (labels_h_points)
         # Only candidate points receive labels; non-candidates stay -1.
-        point_cluster_cand = labels_centroids[current_cand_to_global]
+        point_cluster_cand = labels_voxels[current_cand_to_global]
         labels_h_points[current_cand_idx_h] = point_cluster_cand.astype(
             np.int32, copy=False
         )
@@ -362,7 +362,7 @@ class DynamicFilter:
             dynamic_mask=dyn_raw,
             point_cluster_labels=labels_raw,
             voxels=voxels,
-            centroid_labels=labels_centroids.astype(np.int32, copy=False),
+            voxel_labels=labels_voxels.astype(np.int32, copy=False),
             features=X,
         )
 
@@ -540,8 +540,8 @@ class DynamicFilter:
         frame_idx: int,
         ts_sec: float,
         voxels: np.ndarray,
-        centroid_labels: np.ndarray,
-        centroid_frame_ids: np.ndarray,
+        voxel_labels: np.ndarray,
+        voxel_frame_ids: np.ndarray,
         dynamic_cluster_ids: set[int],
     ) -> set[int]:
         """Keep only clusters whose track is confirmed."""
@@ -552,9 +552,7 @@ class DynamicFilter:
         cluster_ids_list: list[int] = []
 
         for cid in sorted(dynamic_cluster_ids):
-            idx = np.where(
-                (centroid_labels == cid) & (centroid_frame_ids == frame_idx)
-            )[0]
+            idx = np.where((voxel_labels == cid) & (voxel_frame_ids == frame_idx))[0]
             if idx.size == 0:
                 continue
             cluster_centers.append(np.mean(voxels[idx], axis=0))
@@ -566,7 +564,7 @@ class DynamicFilter:
         centers = np.vstack(cluster_centers)
         mapping = self._tracker.update(
             ts=ts_sec, voxels=centers
-        )  # centroid_idx -> track_id
+        )  # voxel_idx -> track_id
 
         confirmed: set[int] = set()
         for local_i, cid in enumerate(cluster_ids_list):
@@ -586,7 +584,7 @@ class DynamicFilter:
         dynamic_mask: np.ndarray,
         point_cluster_labels: np.ndarray,
         voxels: np.ndarray,
-        centroid_labels: np.ndarray,
+        voxel_labels: np.ndarray,
         features: np.ndarray,
     ) -> dict[str, np.ndarray]:
         """Build a consistent debug dict (keys always present)."""
@@ -611,6 +609,6 @@ class DynamicFilter:
             "world_points_static": world_stat.astype(np.float64, copy=False),
             "point_cluster_labels": labels,
             "voxels": np.asarray(voxels, dtype=np.float64),
-            "centroid_labels": np.asarray(centroid_labels, dtype=np.int32),
+            "voxel_labels": np.asarray(voxel_labels, dtype=np.int32),
             "features": np.asarray(features, dtype=np.float64),
         }

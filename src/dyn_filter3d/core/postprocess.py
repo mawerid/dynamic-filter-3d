@@ -1,4 +1,5 @@
 import numpy as np
+from sklearn.cluster import DBSCAN
 
 
 def filter_clusters_by_bbox(
@@ -31,13 +32,6 @@ def filter_clusters_by_bbox(
     pts = wp[dyn_idx]
     if pts.shape[0] < max(3, cluster_min_samples):
         return mask if not drop_noise else np.zeros_like(mask)
-
-    try:
-        from sklearn.cluster import DBSCAN
-    except ImportError:
-        # Если sklearn нет — bbox-фильтр по компонентам невозможен.
-        # В этом случае просто возвращаем как есть, чтобы не ломать пайплайн.
-        return mask
 
     comp_labels = DBSCAN(
         eps=float(cluster_eps),

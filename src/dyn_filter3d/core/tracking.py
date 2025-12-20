@@ -6,7 +6,7 @@ import numpy as np
 @dataclass
 class Track:
     track_id: int
-    last_centroid: np.ndarray  # (3,)
+    last_voxel: np.ndarray  # (3,)
     last_ts: float
     hits: int
 
@@ -21,7 +21,7 @@ class SimpleTracker:
         self._tracks: dict[int, Track] = {}
 
     def update(self, ts: float, voxels: np.ndarray) -> dict[int, int]:
-        """Associate voxels to tracks. Returns mapping centroid_idx -> track_id."""
+        """Associate voxels to tracks. Returns mapping voxel_idx -> track_id."""
         mapping: dict[int, int] = {}
         if voxels.shape[0] == 0:
             return mapping
@@ -34,14 +34,14 @@ class SimpleTracker:
             for tid, tr in self._tracks.items():
                 if tid in used_tracks:
                     continue
-                d = float(np.linalg.norm(c - tr.last_centroid))
+                d = float(np.linalg.norm(c - tr.last_voxel))
                 if d < best_d:
                     best_d = d
                     best_id = tid
 
             if best_id is not None and best_d <= self._max_dist:
                 tr = self._tracks[best_id]
-                tr.last_centroid = c
+                tr.last_voxel = c
                 tr.last_ts = ts
                 tr.hits += 1
                 mapping[i] = best_id
@@ -50,7 +50,7 @@ class SimpleTracker:
                 tid = self._next_id
                 self._next_id += 1
                 self._tracks[tid] = Track(
-                    track_id=tid, last_centroid=c, last_ts=ts, hits=1
+                    track_id=tid, last_voxel=c, last_ts=ts, hits=1
                 )
                 mapping[i] = tid
                 used_tracks.add(tid)
