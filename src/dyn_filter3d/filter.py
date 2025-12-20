@@ -59,8 +59,11 @@ class DynamicFilter:
         use_tracking: bool = True,
         confirm_hits: int = 2,
         track_max_dist: float = 0.8,
-        # Mask expansion (dilation):
-        expand_radius: float = 0.0,
+        expand_mode: str = "cylinder",  # none, sphere, cylinder
+        expand_radius: float = 0.0,  # for sphere
+        expand_rxy: float = 0.20,  # for cylinder
+        expand_z_down: float = 1.40,  # for cylinder
+        expand_z_up: float = 0.60,  # for cylinder
         expand_min_hits: int = 1,
     ):
         """Initialize filter parameters.
@@ -103,7 +106,11 @@ class DynamicFilter:
         self._bbox_min_z = float(bbox_min_z)
         self._bbox_max_z = float(bbox_max_z)
 
+        self._expand_mode = str(expand_mode)
         self._expand_radius = float(expand_radius)
+        self._expand_rxy = float(expand_rxy)
+        self._expand_z_down = float(expand_z_down)
+        self._expand_z_up = float(expand_z_up)
         self._expand_min_hits = int(expand_min_hits)
 
         self._use_tracking = bool(use_tracking)
@@ -288,13 +295,6 @@ class DynamicFilter:
         X = self._build_features(voxels, times)
         labels_centroids = self._clusterer.fit_predict(X)
 
-        # dynamic_cluster_ids = self._classify_dynamic_clusters(
-        #     voxels=voxels,
-        #     times=times,
-        #     weights=weights,
-        #     labels=labels_centroids,
-        # )
-
         # Optional bbox filter (works on voxels across window).
         bbox_good = set(labels_centroids.tolist()) - {-1}
         if self._use_bbox_filter:
@@ -382,28 +382,44 @@ class DynamicFilter:
     def _expand_dynamic_mask(
         self, world_points: np.ndarray, dynamic_mask: np.ndarray
     ) -> np.ndarray:
-        """Expand dynamic mask by marking points within radius of dynamic points.
+        """Expand dynamic mask to nearby points.
 
-        Args:
-            world_points: (N,3) world points for current frame.
-            dynamic_mask: (N,) initial dynamic mask.
-
-        Returns:
-            (N,) expanded dynamic mask.
+        Modes:
+            - none: no expansion
+            - sphere: 3D radius (expand_radius)
+            - cylinder: XY radius (expand_rxy) + Z window (expand_z_down/up)
         """
+        mode = self._expand_mode
+        wp = np.asarray(world_points, dtype=np.float64)
+        mask = np.asarray(dynamic_mask, dtype=bool)
+
+        if mode == "none":
+            return mask
+        if wp.shape[0] == 0 or not np.any(mask):
+            return mask
+
+        if mode == "sphere":
+            return self._expand_sphere(wp, mask)
+
+        if mode == "cylinder":
+            return self._expand_cylinder(wp, mask)
+
+        raise ValueError(f"Unknown expand_mode: {mode}")
+
+    def _expand_sphere(
+        self, world_points: np.ndarray, dynamic_mask: np.ndarray
+    ) -> np.ndarray:
+        """Sphere expansion: mark points within expand_radius of any dynamic point."""
         if self._expand_radius <= 0.0:
             return dynamic_mask
 
-        wp = np.asarray(world_points, dtype=np.float64)
-        mask = np.asarray(dynamic_mask, dtype=bool)
-        if wp.shape[0] == 0 or not np.any(mask):
-            return mask
+        wp = world_points
+        mask = dynamic_mask
 
         tree = cKDTree(wp)
         dyn_idx = np.flatnonzero(mask)
         dyn_pts = wp[dyn_idx]
 
-        # For each dynamic point, find neighbors within radius.
         neigh_lists = tree.query_ball_point(
             dyn_pts, r=float(self._expand_radius), workers=-1
         )
@@ -413,8 +429,54 @@ class DynamicFilter:
             if neigh:
                 hits[np.asarray(neigh, dtype=np.int64)] += 1
 
-        expanded = mask | (hits >= self._expand_min_hits)
-        return expanded
+        return mask | (hits >= self._expand_min_hits)
+
+    def _expand_cylinder(
+        self, world_points: np.ndarray, dynamic_mask: np.ndarray
+    ) -> np.ndarray:
+        """Cylinder expansion in world frame.
+
+        Condition for point x to be added around dynamic point p:
+            ||x_xy - p_xy|| <= expand_rxy
+            and p_z - expand_z_down <= x_z <= p_z + expand_z_up
+        """
+        if self._expand_rxy <= 0.0 or (
+            self._expand_z_down <= 0.0 and self._expand_z_up <= 0.0
+        ):
+            return dynamic_mask
+
+        wp = world_points
+        mask = dynamic_mask
+
+        xy = wp[:, :2]
+        z = wp[:, 2]
+
+        dyn_idx = np.flatnonzero(mask)
+        dyn_xy = xy[dyn_idx]
+        dyn_z = z[dyn_idx]
+
+        tree2d = cKDTree(xy)
+        neigh_lists = tree2d.query_ball_point(
+            dyn_xy, r=float(self._expand_rxy), workers=-1
+        )
+
+        hits = np.zeros((wp.shape[0],), dtype=np.int32)
+
+        z_down = float(self._expand_z_down)
+        z_up = float(self._expand_z_up)
+
+        for k, neigh in enumerate(neigh_lists):
+            if not neigh:
+                continue
+            neigh_idx = np.asarray(neigh, dtype=np.int64)
+            z0 = float(dyn_z[k])
+            z_min = z0 - z_down
+            z_max = z0 + z_up
+            ok = (z[neigh_idx] >= z_min) & (z[neigh_idx] <= z_max)
+            if np.any(ok):
+                hits[neigh_idx[ok]] += 1
+
+        return mask | (hits >= self._expand_min_hits)
 
     def _classify_dynamic_clusters(
         self,

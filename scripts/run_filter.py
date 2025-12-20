@@ -128,16 +128,41 @@ def main() -> None:
     )
 
     parser.add_argument(
+        "--expand-mode",
+        type=str,
+        choices=["none", "sphere", "cylinder"],
+        default="cylinder",
+        help="Expand dynamic mask: none | sphere | cylinder.",
+    )
+    parser.add_argument(
         "--expand-radius",
         type=float,
-        default=0.8,
-        help="Expand dynamic mask to all points within this radius (m). 0 disables.",
+        default=0.5,
+        help="Sphere expansion radius (m). Used when --expand-mode sphere.",
+    )
+    parser.add_argument(
+        "--expand-rxy",
+        type=float,
+        default=0.40,
+        help="Cylinder XY radius (m). Used when --expand-mode cylinder.",
+    )
+    parser.add_argument(
+        "--expand-z-down",
+        type=float,
+        default=1.40,
+        help="Cylinder expansion downward in Z (m). Used when --expand-mode cylinder.",
+    )
+    parser.add_argument(
+        "--expand-z-up",
+        type=float,
+        default=0.60,
+        help="Cylinder expansion upward in Z (m). Used when --expand-mode cylinder.",
     )
     parser.add_argument(
         "--expand-min-hits",
         type=int,
         default=1,
-        help="How many dynamic neighbors within radius mark point dynamic.",
+        help="How many dynamic neighbors must vote for a point to become dynamic.",
     )
 
     # BBox post-filter
@@ -225,7 +250,11 @@ def main() -> None:
         use_tracking=bool(args.use_tracking),
         confirm_hits=int(args.confirm_hits),
         track_max_dist=float(args.track_max_dist),
+        expand_mode=str(args.expand_mode),
         expand_radius=float(args.expand_radius),
+        expand_rxy=float(args.expand_rxy),
+        expand_z_down=float(args.expand_z_down),
+        expand_z_up=float(args.expand_z_up),
         expand_min_hits=int(args.expand_min_hits),
     )
 
