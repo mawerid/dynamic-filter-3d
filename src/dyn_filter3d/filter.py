@@ -51,6 +51,9 @@ class DynamicFilter:
         v_min: float = 0.4,
         # BBox post-filter:
         use_bbox_filter: bool = True,
+        bbox_cluster_eps: float = 0.30,
+        bbox_cluster_min_samples: int = 3,
+        bbox_drop_noise: bool = True,
         bbox_min_xy: float = 0.10,
         bbox_max_xy: float = 1.20,
         bbox_min_z: float = 0.20,
@@ -101,6 +104,9 @@ class DynamicFilter:
         self._v_min = float(v_min)
 
         self._use_bbox_filter = bool(use_bbox_filter)
+        self._bbox_cluster_eps = float(bbox_cluster_eps)
+        self._bbox_cluster_min_samples = int(bbox_cluster_min_samples)
+        self._bbox_drop_noise = bool(bbox_drop_noise)
         self._bbox_min_xy = float(bbox_min_xy)
         self._bbox_max_xy = float(bbox_max_xy)
         self._bbox_min_z = float(bbox_min_z)
@@ -295,25 +301,13 @@ class DynamicFilter:
         X = self._build_features(voxels, times)
         labels_centroids = self._clusterer.fit_predict(X)
 
-        # Optional bbox filter (works on voxels across window).
-        bbox_good = set(labels_centroids.tolist()) - {-1}
-        if self._use_bbox_filter:
-            bbox_good = filter_clusters_by_bbox(
-                voxels=voxels,
-                labels=labels_centroids,
-                min_xy=self._bbox_min_xy,
-                max_xy=self._bbox_max_xy,
-                min_z=self._bbox_min_z,
-                max_z=self._bbox_max_z,
-            )
-
         # Dynamic clusters by motion over time.
         dynamic_cluster_ids = self._classify_dynamic_clusters(
             voxels=voxels,
             times=times,
             weights=weights,
             labels=labels_centroids,
-        ).intersection(bbox_good)
+        )
 
         # Optional tracking confirmation on current-frame cluster voxels.
         if self._tracker is not None and dynamic_cluster_ids:
@@ -346,6 +340,20 @@ class DynamicFilter:
         dyn_raw = self._expand_dynamic_mask(
             world_points=world_raw, dynamic_mask=dyn_raw
         )
+
+        # Optional bbox filter (works on voxels across window).
+        if self._use_bbox_filter:
+            dyn_raw = filter_clusters_by_bbox(
+                world_points=world_raw,
+                dynamic_mask=dyn_raw,
+                cluster_eps=self._bbox_cluster_eps,
+                cluster_min_samples=self._bbox_cluster_min_samples,
+                drop_noise=self._bbox_drop_noise,
+                min_xy=self._bbox_min_xy,
+                max_xy=self._bbox_max_xy,
+                min_z=self._bbox_min_z,
+                max_z=self._bbox_max_z,
+            )
 
         return dyn_raw, self._build_debug_dict(
             frame_idx=frame.frame_idx,

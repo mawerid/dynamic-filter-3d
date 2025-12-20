@@ -176,10 +176,10 @@ def main() -> None:
         "--bbox-max-xy", type=float, default=1.20, help="Max bbox size in XY (m)."
     )
     parser.add_argument(
-        "--bbox-min-z", type=float, default=0.20, help="Min bbox height (m)."
+        "--bbox-min-z", type=float, default=0.40, help="Min bbox height (m)."
     )
     parser.add_argument(
-        "--bbox-max-z", type=float, default=2.50, help="Max bbox height (m)."
+        "--bbox-max-z", type=float, default=2.00, help="Max bbox height (m)."
     )
 
     # Tracking confirmation
