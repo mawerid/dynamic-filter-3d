@@ -1,0 +1,95 @@
+!./static.yaml
+install/
+log/
+
+# Python
+__pycache__/
+.mypy_cache
+*.py[codzw]
+*$py.class
+*.egg-info/
+*.egg
+dist/
+build/
+wheels/
+lib/
+lib64/
+venv/
+!middleware/**/lib
+
+# C++
+*.slo
+*.lo
+*.o
+*.obj
+*.lai
+*.la
+*.a
+*.lib
+*.exe
+*.out
+*.app
+
+# Node.js
+node_modules/
+jspm_packages/
+npm-debug.log
+yarn-error.log
+.npm/
+
+# JavaScript/TypeScript
+*.js.map
+*.tsbuildinfo
+
+# Visual Studio Code
+*.code-workspace
+.hypothesis/
+/.vscode/sftp.json
+/.vscode/settings.json
+
+# PyCharm
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Jupyter notebooks
+.ipynb_checkpoints/
+
+# Image & video files
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.bmp
+*.tif
+*.tiff
+*.mp4
+
+# Miscellaneous
+/install/
+/log/
+/data/
+*.swp
+*.zip
+*.gv
+*.pdf
+
+# Maps
+*.pcd
+*.db3
+
+# Deep Learning Models
+*.ckpt
+*.pth
+*.onnx
+*.engine
+*.gguf
+
+# Ruff
+.ruff*
+navigation/results/*
+navigation/.coverage
+
+# Custom environment files
+.envrc
