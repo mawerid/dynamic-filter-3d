@@ -24,7 +24,7 @@ def main() -> None:
 
     # Window + voxel
     parser.add_argument("--window", type=int, default=12, help="Sliding window size N.")
-    parser.add_argument("--voxel", type=float, default=0.05, help="Voxel size (m).")
+    parser.add_argument("--voxel", type=float, default=0.0, help="Voxel size (m).")
 
     # Clustering mode
     parser.add_argument(
@@ -80,8 +80,20 @@ def main() -> None:
     parser.add_argument(
         "--max-nn-dist",
         type=float,
-        default=1.0,
+        default=2.0,
         help="Clamp NN distance in residual (m).",
+    )
+    parser.add_argument(
+        "--residual-ref-window",
+        type=int,
+        default=4,
+        help="How many previous frames to build residual reference from.",
+    )
+    parser.add_argument(
+        "--residual-ref-voxel",
+        type=float,
+        default=0.0,
+        help="Voxel size (m) for residual reference cloud (0 disables).",
     )
 
     # DBSCAN params
@@ -113,6 +125,19 @@ def main() -> None:
     )
     parser.add_argument(
         "--v-min", type=float, default=0.4, help="Min speed (m/s) to call dynamic."
+    )
+
+    parser.add_argument(
+        "--expand-radius",
+        type=float,
+        default=0.8,
+        help="Expand dynamic mask to all points within this radius (m). 0 disables.",
+    )
+    parser.add_argument(
+        "--expand-min-hits",
+        type=int,
+        default=1,
+        help="How many dynamic neighbors within radius mark point dynamic.",
     )
 
     # BBox post-filter
@@ -188,6 +213,8 @@ def main() -> None:
         tau0=float(args.tau0),
         tau_k=float(args.tau_k),
         max_nn_dist=float(args.max_nn_dist),
+        residual_ref_window=int(args.residual_ref_window),
+        residual_ref_voxel=float(args.residual_ref_voxel),
         min_frames=int(args.min_frames),
         v_min=float(args.v_min),
         use_bbox_filter=bool(args.use_bbox),
@@ -198,6 +225,8 @@ def main() -> None:
         use_tracking=bool(args.use_tracking),
         confirm_hits=int(args.confirm_hits),
         track_max_dist=float(args.track_max_dist),
+        expand_radius=float(args.expand_radius),
+        expand_min_hits=int(args.expand_min_hits),
     )
 
     for i, pcd_path in enumerate(scan_paths):

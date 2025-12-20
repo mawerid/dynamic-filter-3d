@@ -1,15 +1,15 @@
 from collections import deque
 from dataclasses import dataclass
-from typing import Deque
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from dyn_filter3d.core.clustering import ClusterConfig, Clusterer
 from dyn_filter3d.core.postprocess import filter_clusters_by_bbox
 from dyn_filter3d.core.preprocess import compute_residual_candidates
 from dyn_filter3d.core.tracking import SimpleTracker
 from dyn_filter3d.structure.transform import Transform
-from dyn_filter3d.structure.voxel import voxelize_points
+from dyn_filter3d.structure.voxel import VoxelizationResult, voxelize_points
 
 
 @dataclass
@@ -44,6 +44,8 @@ class DynamicFilter:
         tau0: float = 0.08,
         tau_k: float = 0.01,
         max_nn_dist: float = 2.0,
+        residual_ref_window: int = 9,
+        residual_ref_voxel: float = 0.06,
         # Dynamic decision:
         min_frames: int = 2,
         v_min: float = 0.4,
@@ -57,6 +59,9 @@ class DynamicFilter:
         use_tracking: bool = True,
         confirm_hits: int = 2,
         track_max_dist: float = 0.8,
+        # Mask expansion (dilation):
+        expand_radius: float = 0.0,
+        expand_min_hits: int = 1,
     ):
         """Initialize filter parameters.
 
@@ -86,6 +91,8 @@ class DynamicFilter:
         self._tau0 = float(tau0)
         self._tau_k = float(tau_k)
         self._max_nn_dist = float(max_nn_dist)
+        self._residual_ref_window = int(residual_ref_window)
+        self._residual_ref_voxel = float(residual_ref_voxel)
 
         self._min_frames = int(min_frames)
         self._v_min = float(v_min)
@@ -96,6 +103,9 @@ class DynamicFilter:
         self._bbox_min_z = float(bbox_min_z)
         self._bbox_max_z = float(bbox_max_z)
 
+        self._expand_radius = float(expand_radius)
+        self._expand_min_hits = int(expand_min_hits)
+
         self._use_tracking = bool(use_tracking)
         self._tracker = (
             SimpleTracker(
@@ -105,7 +115,7 @@ class DynamicFilter:
             else None
         )
 
-        self._buffer: Deque[FrameData] = deque(maxlen=self._window_size)
+        self._buffer: deque[FrameData] = deque(maxlen=self._window_size)
 
     def add_pointcloud(self, frame: FrameData) -> None:
         """Add a point cloud frame to the internal buffer."""
@@ -130,8 +140,6 @@ class DynamicFilter:
         # Height filter in world frame (Z up).
         keep_h = self._height_mask(world_raw)
         world_h = world_raw[keep_h]
-        # ranges_raw = np.linalg.norm(points_sensor_raw, axis=1)
-        # ranges_h = ranges_raw[keep_h]
 
         if len(self._buffer) < 2 or world_h.shape[0] == 0:
             labels_raw = np.full((N_raw,), -1, dtype=np.int32)
@@ -149,7 +157,7 @@ class DynamicFilter:
                 ),
             )
 
-        all_centroids: list[np.ndarray] = []
+        all_voxels: list[np.ndarray] = []
         all_times: list[np.ndarray] = []
         all_weights: list[np.ndarray] = []
         all_frame_ids: list[np.ndarray] = []
@@ -162,7 +170,7 @@ class DynamicFilter:
         buf_list = list(self._buffer)
 
         global_offset = 0
-        prev_world_for_residual: np.ndarray | None = None
+        ref_queue: deque[np.ndarray] = deque(maxlen=max(1, self._residual_ref_window))
 
         for fr in buf_list:
             pts_sensor = np.asarray(fr.points_sensor, dtype=np.float64)
@@ -174,34 +182,58 @@ class DynamicFilter:
 
             # Residual candidates (optional), using previous frame in buffer.
             cand_mask = np.ones((world_pts.shape[0],), dtype=bool)
-            if (
-                self._use_residual
-                and prev_world_for_residual is not None
-                and world_pts.shape[0] > 0
-            ):
-                cand_mask = compute_residual_candidates(
-                    curr_world=world_pts,
-                    prev_world=prev_world_for_residual,
-                    curr_range=ranges,
-                    tau0=self._tau0,
-                    tau_k=self._tau_k,
-                    max_nn_dist=self._max_nn_dist,
-                )
+            if self._use_residual and world_pts.shape[0] > 0:
+                if len(ref_queue) == 0:
+                    # No reference yet -> keep all as candidates for this frame
+                    cand_mask = np.ones((world_pts.shape[0],), dtype=bool)
+                else:
+                    ref_world = np.vstack(list(ref_queue))  # reference cloud (world)
+
+                    # Optional: downsample reference for stable NN + speed
+                    if self._residual_ref_voxel > 0.0 and ref_world.shape[0] > 0:
+                        ref_vox = voxelize_points(ref_world, self._residual_ref_voxel)
+                        ref_world = ref_vox.voxels  # use reference voxels
+
+                    cand_mask = compute_residual_candidates(
+                        curr_world=world_pts,
+                        prev_world=ref_world,  # NOTE: window reference
+                        curr_range=ranges,
+                        tau0=self._tau0,
+                        tau_k=self._tau_k,
+                        max_nn_dist=self._max_nn_dist,
+                    )
 
             world_cand = world_pts[cand_mask]
 
             # If no candidates, just advance residual prev and continue.
             if world_cand.shape[0] == 0:
-                prev_world_for_residual = world_pts
+                to_add = world_pts
+                if self._residual_ref_voxel > 0.0 and to_add.shape[0] > 0:
+                    add_vox = voxelize_points(to_add, self._residual_ref_voxel)
+                    to_add = add_vox.voxels
+                ref_queue.append(to_add)
                 continue
 
-            vox = voxelize_points(world_cand, self._voxel_size)
+            if self._voxel_size <= 0.0:
+                vox = VoxelizationResult(
+                    voxels=world_cand,
+                    weights=np.ones((world_cand.shape[0],), dtype=np.float64),
+                    point_to_voxel=np.arange(world_cand.shape[0], dtype=np.int64),
+                    voxel_keys=np.zeros((world_cand.shape[0], 3), dtype=np.int32),
+                )
+            else:
+                vox = voxelize_points(world_cand, self._voxel_size)
+
             M = vox.voxels.shape[0]
             if M == 0:
-                prev_world_for_residual = world_pts
+                to_add = world_pts
+                if self._residual_ref_voxel > 0.0 and to_add.shape[0] > 0:
+                    add_vox = voxelize_points(to_add, self._residual_ref_voxel)
+                    to_add = add_vox.voxels
+                ref_queue.append(to_add)
                 continue
 
-            all_centroids.append(vox.voxels)
+            all_voxels.append(vox.voxels)
             all_times.append(np.full((M,), fr.ts_sec, dtype=np.float64))
             all_weights.append(vox.weights)
             all_frame_ids.append(np.full((M,), fr.frame_idx, dtype=np.int32))
@@ -220,10 +252,15 @@ class DynamicFilter:
                 current_cand_idx_h = cand_idx_h
 
             global_offset += M
-            prev_world_for_residual = world_pts
+
+            to_add = world_pts
+            if self._residual_ref_voxel > 0.0 and to_add.shape[0] > 0:
+                add_vox = voxelize_points(to_add, self._residual_ref_voxel)
+                to_add = add_vox.voxels
+            ref_queue.append(to_add)
 
         if (
-            not all_centroids
+            not all_voxels
             or current_cand_to_global is None
             or current_cand_idx_h is None
         ):
@@ -243,13 +280,20 @@ class DynamicFilter:
                 ),
             )
 
-        voxels = np.vstack(all_centroids)
+        voxels = np.vstack(all_voxels)
         times = np.concatenate(all_times, axis=0)
         weights = np.concatenate(all_weights, axis=0)
         centroid_frame_ids = np.concatenate(all_frame_ids, axis=0)
 
         X = self._build_features(voxels, times)
         labels_centroids = self._clusterer.fit_predict(X)
+
+        # dynamic_cluster_ids = self._classify_dynamic_clusters(
+        #     voxels=voxels,
+        #     times=times,
+        #     weights=weights,
+        #     labels=labels_centroids,
+        # )
 
         # Optional bbox filter (works on voxels across window).
         bbox_good = set(labels_centroids.tolist()) - {-1}
@@ -298,6 +342,11 @@ class DynamicFilter:
             labels_raw, np.array(sorted(dynamic_cluster_ids), dtype=np.int32)
         )
 
+        # Expand dynamic mask to nearby points in the FULL raw cloud (world frame).
+        dyn_raw = self._expand_dynamic_mask(
+            world_points=world_raw, dynamic_mask=dyn_raw
+        )
+
         return dyn_raw, self._build_debug_dict(
             frame_idx=frame.frame_idx,
             ts_sec=frame.ts_sec,
@@ -329,6 +378,43 @@ class DynamicFilter:
         return np.concatenate([voxels, t_feat[:, None]], axis=1).astype(
             np.float64, copy=False
         )
+
+    def _expand_dynamic_mask(
+        self, world_points: np.ndarray, dynamic_mask: np.ndarray
+    ) -> np.ndarray:
+        """Expand dynamic mask by marking points within radius of dynamic points.
+
+        Args:
+            world_points: (N,3) world points for current frame.
+            dynamic_mask: (N,) initial dynamic mask.
+
+        Returns:
+            (N,) expanded dynamic mask.
+        """
+        if self._expand_radius <= 0.0:
+            return dynamic_mask
+
+        wp = np.asarray(world_points, dtype=np.float64)
+        mask = np.asarray(dynamic_mask, dtype=bool)
+        if wp.shape[0] == 0 or not np.any(mask):
+            return mask
+
+        tree = cKDTree(wp)
+        dyn_idx = np.flatnonzero(mask)
+        dyn_pts = wp[dyn_idx]
+
+        # For each dynamic point, find neighbors within radius.
+        neigh_lists = tree.query_ball_point(
+            dyn_pts, r=float(self._expand_radius), workers=-1
+        )
+
+        hits = np.zeros((wp.shape[0],), dtype=np.int32)
+        for neigh in neigh_lists:
+            if neigh:
+                hits[np.asarray(neigh, dtype=np.int64)] += 1
+
+        expanded = mask | (hits >= self._expand_min_hits)
+        return expanded
 
     def _classify_dynamic_clusters(
         self,
