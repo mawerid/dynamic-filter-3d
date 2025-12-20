@@ -49,3 +49,9 @@
 **Результаты**
 - **metrics output:** `metrics_frames.csv`, `metrics_map.csv`, `summary.json` — агрегации и подробные метрики по кадрам/снимкам.
 - **ablations output:** `out_ablations/ablation_summary.csv`, `out_ablations/ablation_table.tex` и подпапки для каждого прогонов с `summary.json`.
+
+## TODOs
+
+- Пофиксить трекинг
+- Затюнить гиперпараметры фильтрации (через размеченный датасет и optuna)
+- Добавить ST-DBSCAN + HDBSCAN
